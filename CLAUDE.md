@@ -70,7 +70,7 @@ This is a Model Context Protocol (MCP) server that bridges Claude Desktop with t
 
 4. **src/things_mcp/recurrence.py** - Repeating (recurring) to-do projection
    - Things stores a repeating to-do as one template row with an XML-plist repeat rule in `rt1_recurrenceRule`, and materializes at most one instance ahead of today
-   - things.py hard-codes `rt1_recurrenceRule IS NULL` into every task query (`things/database.py`), so templates are invisible to its whole API — this module reads the same SQLite file directly, **read-only**, as there is no API to go through
+   - things.py returns repeating templates only when asked (`is_repeating_template=True`, since things.py 1.1.0) and never returns their repeat rule, so this module reads the same SQLite file directly, **read-only**, to get the rule
    - Decodes the rule (`tp` repeat type, `fu` unit as legacy NSCalendarUnit values, `fa` interval, `of` constraints, `ia` phase anchor, `ts` lead time) and projects occurrences onto a date window; the module docstring documents every key
    - Deliberately does NOT reimplement Things' recurrence engine: `tp=1` ("after completion") rules have no derivable schedule, so only Things' own precomputed next date is surfaced
    - All failures are swallowed and the caller's original list returned, so projection can only ever add results

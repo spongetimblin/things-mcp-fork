@@ -7,11 +7,12 @@ carrying a recurrence rule in the ``rt1_recurrenceRule`` BLOB column. Things
 itself materializes only ONE real instance ahead of "now"; the rest of the
 series exists purely as the rule.
 
-On top of that, things.py hard-codes ``TASK.rt1_recurrenceRule IS NULL`` into
-the WHERE clause of *every* task query (see ``things/database.py``), so
-templates are invisible to the entire things.py API — there is no parameter
-that opts back in. That is why repeating to-dos never showed up in
-``get_today`` / ``get_upcoming`` / ``search_todos`` (things-mcp #67).
+things.py leaves the template rows out of every task query unless asked with
+``is_repeating_template=True`` (added in things.py 1.1.0), and even then it
+does not return ``rt1_recurrenceRule``. Before 1.1.0 the templates were
+invisible to the entire things.py API, which is why repeating to-dos never
+showed up in ``get_today`` / ``get_upcoming`` / ``search_todos``
+(things-mcp #67).
 
 This module therefore reads the template rows directly from the same SQLite
 file things.py uses (read-only), decodes the rule, and projects occurrences
@@ -344,7 +345,8 @@ def occurrences(rule, window_start, window_end, max_occurrences=DEFAULT_MAX_OCCU
 
     found = []
     steps = 0
-    while steps < _MAX_PERIOD_STEPS and len(found) < max_occurrences:
+    ended = False
+    while not ended and steps < _MAX_PERIOD_STEPS and len(found) < max_occurrences:
         dates = _period_dates(rule, index)
         if dates and min(dates) > window_end:
             break
@@ -352,7 +354,9 @@ def occurrences(rule, window_start, window_end, max_occurrences=DEFAULT_MAX_OCCU
             if occurrence < window_start or occurrence > window_end:
                 continue
             if end_date and occurrence > end_date:
-                return found
+                # Stop here, but still apply the count limit and lead time below.
+                ended = True
+                break
             found.append(occurrence)
             if len(found) >= max_occurrences:
                 break
@@ -412,12 +416,18 @@ def fetch_templates(db_path=None, include_paused=False, strict=False):
                        TASK.rt1_instanceCreationPaused, TASK.deadline
                 FROM TMTask AS TASK
                 LEFT JOIN TMTask AS PROJECT ON TASK.project = PROJECT.uuid
+                LEFT JOIN TMTask AS HEADING ON TASK.heading = HEADING.uuid
+                LEFT JOIN TMTask AS HEADING_PROJECT
+                       ON HEADING.project = HEADING_PROJECT.uuid
                 WHERE TASK.rt1_recurrenceRule IS NOT NULL
                   AND TASK.status = 0
                   AND TASK.trashed = 0
                 """ + paused_clause + """
                   AND (PROJECT.uuid IS NULL
                        OR (PROJECT.status = 0 AND PROJECT.trashed = 0))
+                  AND (HEADING.uuid IS NULL OR HEADING.trashed = 0)
+                  AND (HEADING_PROJECT.uuid IS NULL
+                       OR (HEADING_PROJECT.status = 0 AND HEADING_PROJECT.trashed = 0))
                 """
             ).fetchall()
 

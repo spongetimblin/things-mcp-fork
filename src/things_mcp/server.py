@@ -23,7 +23,7 @@ HTTP_PORT = int(os.environ.get("THINGS_MCP_PORT", "8000"))
 
 # Repeating-to-do projection (see recurrence.py and things-mcp #67).
 # Things materializes at most one instance of a repeating to-do ahead of now,
-# and things.py hides the template rows entirely, so the rest of each series is
+# and things.py does not return the repeat rule, so the rest of each series is
 # projected from the stored repeat rule.
 RECURRING_OCCURRENCES = int(
     os.environ.get("THINGS_MCP_RECURRING_OCCURRENCES", recurrence.DEFAULT_MAX_OCCURRENCES)
@@ -221,6 +221,25 @@ def _merge_recurring(todos, window_start, window_end, include_recurring, predica
         return todos
 
 
+def _projected_id_error(ids):
+    """Error text when an id is a projected repeat occurrence, else None.
+
+    Projected occurrences carry a synthetic ``<template-uuid>:<date>`` uuid
+    (see recurrence.py). Things has not created them, so an update URL that
+    names one cannot find it, yet the tool would still report success.
+    """
+    projected = [i for i in ids if i and ":" in i]
+    if not projected:
+        return None
+    msg = (
+        "Error: nothing was updated, because these ids are projected occurrences "
+        "of repeating to-dos, which Things has not created yet: " + ", ".join(projected)
+    )
+    if any(i and ":" not in i for i in ids):
+        msg += ". Send the other ids again without them."
+    return msg
+
+
 def _error_result(msg):
     """ToolResult for an error / early-return path: human-readable text plus a
     structured {"error": msg} so structured-output clients see it too."""
@@ -302,7 +321,7 @@ async def get_repeating_templates(days: int = None, include_paused: bool = False
                                   limit: int = None, offset: int = 0) -> ToolResult:
     """List repeating to-dos: the templates Things creates each instance from
 
-    things.py hides these template rows from every query, so they are read from
+    things.py does not return the repeat rule itself, so these template rows are read from
     the Things database directly, read-only (things-mcp #57). Each entry gives
     the repeat rule, the next date Things will create an instance, and where the
     to-do is filed. Use this to check whether a repeat exists or when it next
@@ -900,6 +919,9 @@ async def update_todo(
         prepend_checklist_items: Add these items to the start of the existing checklist
         append_checklist_items: Add these items to the end of the existing checklist
     """
+    err = _projected_id_error([id])
+    if err:
+        return err
     url = url_scheme.update_todo(
         id=id,
         title=title,
@@ -961,6 +983,9 @@ async def bulk_update_todos(
     """
     if not ids:
         return "No items to update"
+    err = _projected_id_error(ids)
+    if err:
+        return err
 
     attributes: dict = {}
     if list_id is not None:
